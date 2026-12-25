@@ -31,6 +31,22 @@ export default {
         await fresh.context().close();
         return ok ? '' : 'a new visitor does not see the setup form';
       },
+      'a second tab does not undo progress made in the first': async ({ page, context, url, go }) => {
+        await go('/#learn');
+        const other = await context.newPage(); other.on('dialog', d => d.accept().catch(() => {}));
+        await other.goto(`${url}/#learn`); await other.locator('.lesson-link').first().waitFor();
+        await page.bringToFront();
+        await page.locator('.lesson-link').first().click(); await page.locator('[data-action="lesson-done"]').click();
+        await page.waitForTimeout(300);
+        await other.locator('[data-action="toggle-theme"]').click(); await other.waitForTimeout(200);
+        const done = await other.evaluate(() => Object.keys(JSON.parse(localStorage['studyhub.v1']).progress.lessonsDone).length);
+        await other.close();
+        return done ? '' : 'the lesson marked done in one tab was erased by the other';
+      },
+      'a broken search address still opens': async ({ go, page, errors }) => {
+        await go('/#search/%E0%A4%A'); await page.waitForTimeout(200);
+        return await page.locator('#main').count() ? errors() : 'the page is blank';
+      },
       'a backup holding code is cleaned before it is shown': async ({ page, go, errors }) => {
         await go('/#progress');
         page.removeAllListeners('dialog'); page.on('dialog', d => d.accept().catch(() => {}));

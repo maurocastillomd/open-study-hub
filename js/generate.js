@@ -195,9 +195,12 @@ export function mergePack(pack, generated, sourceName, {replaceSample = true} = 
   }
   for (const q of generated.questions || []) {
     const domain = domainId(q.domain);
-    const choices = (q.choices || []).map(clean).filter(Boolean);
-    if (!domain || choices.length < 2 || !(q.answer >= 0 && q.answer < choices.length)) continue;
-    base.questions.push({id: id('q'), domain, source: sourceName, stem: clean(q.stem), choices, answer: q.answer, explanation: clean(q.explanation)});
+    // Dropping an empty choice moves the ones after it, so follow the right answer to its new place.
+    const kept = (q.choices || []).map((c, i) => ({c: clean(c), i})).filter(x => x.c);
+    const choices = kept.map(x => x.c);
+    const answer = kept.findIndex(x => x.i === q.answer);
+    if (!domain || choices.length < 2 || answer < 0) continue;
+    base.questions.push({id: id('q'), domain, source: sourceName, stem: clean(q.stem), choices, answer, explanation: clean(q.explanation)});
   }
   for (const f of generated.flashcards || []) {
     const domain = domainId(f.domain);

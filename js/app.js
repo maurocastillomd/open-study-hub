@@ -1,4 +1,4 @@
-import {load, save, getApiKey, setApiKey, exportBackup, importBackup, reset, defaultState} from './store.js';
+import {load, save, getApiKey, setApiKey, exportBackup, importBackup, reset, defaultState, onOtherTabSave} from './store.js';
 import {buildPlan, domainStrength, isoDate, addDays, daysBetween, questionsFor} from './planner.js';
 import {review, dueCards, mastered} from './cards.js';
 import {MODELS, MAX_FILE_BYTES, buildRequest, streamMessage, mergePack, readFileForRequest} from './generate.js';
@@ -16,6 +16,14 @@ const app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const today = () => isoDate();
 const persist = () => save(state);
+const safeDecode = s => { try { return decodeURIComponent(s); } catch { return s; } };
+// Swap in progress saved elsewhere. A round whose questions are gone can't go on.
+function adopt(next) {
+  state = next;
+  if (!state.pack) state.pack = structuredClone(samplePack);
+  const items = session?.type === 'cards' ? state.pack.flashcards : state.pack.questions;
+  if (session?.ids?.some(id => !items.some(x => x.id === id))) session = null;
+}
 const domainName = id => state.pack.domains.find(d => d.id === id)?.name || 'All areas';
 const shuffle = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -735,7 +743,7 @@ function render() {
   else if (route === 'diagnostic') { view = arg === 'run' && session ? quizView() : diagnosticIntro(); tab = 'today'; }
   else if (route === 'sources') view = sourcesView();
   else if (route === 'progress') view = progressView();
-  else if (route === 'search') { searchQuery = decodeURIComponent(arg || ''); view = searchView(searchQuery); tab = 'search'; }
+  else if (route === 'search') { searchQuery = safeDecode(arg || ''); view = searchView(searchQuery); tab = 'search'; }
   else if (route === 'bookmarks') { view = bookmarksView(); tab = 'bookmarks'; }
   else { view = todayView(); tab = 'today'; }
   if (route !== 'search') searchQuery = '';
@@ -749,7 +757,7 @@ function render() {
     if (!f) return;
     try {
       const restored = importBackup(await f.text());
-      if (confirm('Replace everything in this browser with this backup?')) { state = restored; if (!state.pack) state.pack = structuredClone(samplePack); persist(); render(); }
+      if (confirm('Replace everything in this browser with this backup?')) { adopt(restored); persist(); render(); }
     } catch (err) { alert(err.message); }
   });
 }
@@ -817,6 +825,11 @@ document.addEventListener('keydown', e => {
   if (e.key === '/' && !/^(input|textarea|select)$/i.test(document.activeElement?.tagName || '')) { const s = document.getElementById('search'); if (s) { e.preventDefault(); s.focus(); } }
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => state.settings.theme === 'auto' && state.profile && render());
+onOtherTabSave(() => {
+  adopt(load());
+  // Redraw only when nobody is typing here; the next page shows it anyway.
+  if (!document.querySelector('dialog[open]') && !document.activeElement?.matches?.('input, textarea, select')) render();
+});
 window.addEventListener('beforeunload', e => { if (building?.running) { e.preventDefault(); e.returnValue = ''; } });
 
 render();
