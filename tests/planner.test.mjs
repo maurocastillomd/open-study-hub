@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {buildPlan, domainStrength, domainPriority, daysBetween, addDays} from '../js/planner.js';
 import {review, dueCards} from '../js/cards.js';
 import {mergePack, buildRequest, PACK_SCHEMA} from '../js/generate.js';
+import {importBackup, load} from '../js/store.js';
 import {samplePack} from '../content/sample-pack.js';
 
 const domains = [{id: 'a', name: 'A', weight: 3}, {id: 'b', name: 'B', weight: 1}];
@@ -157,4 +158,31 @@ test('a crafted backup cannot smuggle markup or odd settings into the hub', asyn
   assert.equal(Object.keys(restored.progress.bookmarks).length, 0);
   assert.equal(Object.keys(restored.progress.answers).length, 0);
   assert.throws(() => importBackup('{"app":"other"}'));
+});
+
+test('an empty choice does not move the right answer', () => {
+  const pack = mergePack(null, {domains: [{name: 'A', weight: 2}], questions: [
+    {domain: 'A', stem: 'Which?', choices: ['wrong', '', 'right', 'also wrong'], answer: 2, explanation: ''},
+    {domain: 'A', stem: 'Blank answer', choices: ['one', '', 'two'], answer: 1, explanation: ''},
+    {domain: 'A', stem: 'Half', choices: ['one', 'two'], answer: 0.5, explanation: ''},
+  ]}, 'x.pdf');
+  assert.equal(pack.questions.length, 1);
+  assert.equal(pack.questions[0].choices[pack.questions[0].answer], 'right');
+});
+
+test('a damaged backup cannot break the plan or the streak', () => {
+  const state = {profile: {name: 'T', examDate: '2026-99-99'}, progress: {days: {'2026-10-20': {}, '2026-13-01': {done: []}}, lessonsDone: {l1: {a: 1}, l2: false}}};
+  const out = importBackup(JSON.stringify({app: 'open-study-hub', state}));
+  assert.equal(out.profile, null);
+  assert.deepEqual(out.progress.days, {'2026-10-20': {done: [], minutes: 0}});
+  assert.equal(typeof out.progress.lessonsDone.l1, 'string');
+  assert.ok(!('l2' in out.progress.lessonsDone));
+});
+
+test('a saved copy that will not open is set aside, not lost', t => {
+  const box = new Map([['studyhub.v1', '{"profile": broken']]);
+  globalThis.localStorage = {getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v)};
+  t.after(() => { delete globalThis.localStorage; });
+  assert.equal(load().profile, null);
+  assert.equal(box.get('studyhub.v1.unreadable'), '{"profile": broken');
 });

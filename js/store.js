@@ -2,6 +2,7 @@
 // the source files you choose to send to Anthropic when you build lessons from them.
 
 const KEY = 'studyhub.v1';
+const UNREADABLE = 'studyhub.v1.unreadable'; // a saved copy that would not open, kept so it isn't lost
 const API_KEY = 'studyhub.anthropicKey'; // kept apart so backups never include it
 
 export const defaultState = () => ({
@@ -28,8 +29,15 @@ export function load() {
     const base = defaultState();
     return {...base, ...saved, progress: {...base.progress, ...saved.progress}, settings: {...base.settings, ...saved.settings}};
   } catch {
+    // The next save would write over it, so set it aside first.
+    safeSet(UNREADABLE, raw);
     return defaultState();
   }
+}
+
+/** Calls back when another tab saves, so this one does not write old progress over new. */
+export function onOtherTabSave(callback) {
+  addEventListener('storage', e => { if (e.storageArea === localStorage && (e.key === KEY || e.key === null)) callback(); });
 }
 
 export function save(state) {
@@ -56,6 +64,7 @@ export function importBackup(text) {
 // Anything else is dropped before the hub ever shows it.
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const text = (v, max = 4000) => (typeof v === 'string' || typeof v === 'number' ? String(v).slice(0, max) : '');
+const realDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && new Date(`${v}T12:00:00Z`).toISOString().startsWith(v);
 const list = v => (Array.isArray(v) ? v : []);
 const dict = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
@@ -86,7 +95,7 @@ export function sanitizePack(pack) {
 export function sanitizeState(state) {
   const base = defaultState();
   const p = dict(state.profile);
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(p.examDate) ? p.examDate : null;
+  const date = realDate(p.examDate) ? p.examDate : null;
   const profile = date ? {
     name: text(p.name, 80), certification: text(p.certification, 120), examDate: date,
     hoursPerDay: Math.min(12, Math.max(0.25, +p.hoursPerDay || 1)), style: ['visual', 'reading', 'practice', 'mixed'].includes(p.style) ? p.style : 'mixed',
@@ -102,8 +111,8 @@ export function sanitizeState(state) {
   const progress = {
     answers: Object.fromEntries(Object.entries(keep(pr.answers, k => ID.test(k))).map(([k, v]) => [k, list(v).map(a => ({at: text(a?.at, 10), correct: Boolean(a?.correct)}))])),
     cards: Object.fromEntries(Object.entries(keep(pr.cards, k => ID.test(k))).map(([k, v]) => [k, {box: Math.min(5, Math.max(0, +v?.box || 0)), due: text(v?.due, 10), seen: +v?.seen || 0}])),
-    lessonsDone: keep(pr.lessonsDone, k => ID.test(k)),
-    days: keep(pr.days, k => /^\d{4}-\d{2}-\d{2}$/.test(k)),
+    lessonsDone: Object.fromEntries(Object.entries(keep(pr.lessonsDone, k => ID.test(k))).filter(([, v]) => v).map(([k, v]) => [k, text(v, 10)])),
+    days: Object.fromEntries(Object.entries(keep(pr.days, realDate)).map(([k, v]) => [k, {done: list(v?.done).filter(x => ['learn', 'cards', 'practice'].includes(x)), minutes: Math.max(0, +v?.minutes || 0)}])),
     bookmarks: Object.fromEntries(Object.entries(dict(pr.bookmarks)).filter(([, m]) => ['lesson', 'question', 'card'].includes(m?.type) && ID.test(m?.id)).map(([, m]) => [`${m.type}:${m.id}`, {type: m.type, id: m.id, at: text(m.at, 40)}])),
   };
   const d = dict(state.diagnostic);
